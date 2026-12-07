@@ -37,10 +37,15 @@ class _SponsorBlockPageState extends State<SponsorBlockPage> {
   final List<Color> _blockColor = Pref.blockColor;
   String _userId = Pref.blockUserID;
   bool _blockToast = Pref.blockToast;
-  String _blockServer = Pref.blockServer;
   bool _blockTrack = Pref.blockTrack;
   final _serverStatus = Rxn<bool>();
   final _userInfo = LoadingState<UserInfo>.loading().obs;
+
+  /// 空降助手服务器地址（可手动填写）
+  final _serverController = TextEditingController(text: Pref.blockServer);
+  bool _testing = false;
+  bool? _testOk; // null 未测试
+  String? _testMsg;
 
   Box setting = GStorage.setting;
 
@@ -54,6 +59,7 @@ class _SponsorBlockPageState extends State<SponsorBlockPage> {
   @override
   void dispose() {
     _textController.dispose();
+    _serverController.dispose();
     super.dispose();
   }
 
@@ -304,72 +310,188 @@ class _SponsorBlockPageState extends State<SponsorBlockPage> {
     },
   );
 
-  Widget _blockServerItem(
+  /// 手动填写空降助手服务器地址 + 连通性测试
+  Widget _serverConfigItem(
     ThemeData theme,
     TextStyle titleStyle,
     TextStyle subTitleStyle,
-  ) => Builder(
-    builder: (context) {
-      return ListTile(
-        dense: true,
-        onTap: () {
-          _textController.text = _blockServer;
-          showDialog(
-            context: context,
-            builder: (_) => AlertDialog(
-              title: Text('服务器地址', style: titleStyle),
-              content: TextFormField(
+  ) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('空降助手地址', style: titleStyle),
+        const SizedBox(height: 2),
+        Text('可填写自建或第三方兼容服务端', style: subTitleStyle),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _serverController,
                 keyboardType: TextInputType.url,
-                controller: _textController,
-                autofocus: true,
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () {
-                    Get.back();
-                    _blockServer = HttpString.sponsorBlockBaseUrl;
-                    setting.put(SettingBoxKey.blockServer, _blockServer);
-                    AccountManager.blockServer = _blockServer;
-                    (context as Element).markNeedsBuild();
-                  },
-                  child: const Text('重置'),
-                ),
-                TextButton(
-                  onPressed: Get.back,
-                  child: Text(
-                    '取消',
-                    style: TextStyle(
-                      color: theme.colorScheme.outline,
+                autocorrect: false,
+                enableSuggestions: false,
+                style: const TextStyle(fontSize: 13),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: HttpString.sponsorBlockBaseUrl,
+                  hintStyle: TextStyle(
+                    fontSize: 13,
+                    color: theme.colorScheme.outline.withValues(alpha: 0.6),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 13,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(
+                      color: theme.colorScheme.outline.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(
+                      color: theme.colorScheme.outline.withValues(alpha: 0.3),
                     ),
                   ),
                 ),
-                TextButton(
-                  onPressed: () {
-                    Get.back();
-                    _blockServer = _textController.text;
-                    setting.put(SettingBoxKey.blockServer, _blockServer);
-                    AccountManager.blockServer = _blockServer;
-                    _checkServerStatus();
-                    _getUserInfo();
-                    (context as Element).markNeedsBuild();
-                  },
-                  child: const Text('确定'),
-                ),
-              ],
+                onChanged: (_) {
+                  if (_testMsg != null) {
+                    setState(() {
+                      _testOk = null;
+                      _testMsg = null;
+                    });
+                  }
+                },
+              ),
             ),
-          );
-        },
-        title: Text(
-          '服务器地址',
-          style: titleStyle,
+            const SizedBox(width: 8),
+            SizedBox(
+              height: 44,
+              child: FilledButton(
+                onPressed: _testing ? null : _onTestServer,
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                child: _testing
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('测试', style: TextStyle(fontSize: 14)),
+              ),
+            ),
+          ],
         ),
-        subtitle: Text(
-          _blockServer,
-          style: subTitleStyle,
+        const SizedBox(height: 8),
+        _testStatusWidget(theme),
+        Row(
+          children: [
+            const Spacer(),
+            TextButton(
+              onPressed: () {
+                _serverController.text = HttpString.sponsorBlockBaseUrl;
+                _applyServer(HttpString.sponsorBlockBaseUrl);
+              },
+              child: Text(
+                '重置默认',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: theme.colorScheme.outline,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            TextButton(
+              onPressed: () => _applyServer(_serverController.text),
+              child: const Text('保存', style: TextStyle(fontSize: 13)),
+            ),
+          ],
         ),
-      );
-    },
+      ],
+    ),
   );
+
+  Widget _testStatusWidget(ThemeData theme) {
+    final (IconData icon, Color color, String text) = switch (_testOk) {
+      null => (
+        Icons.radio_button_unchecked,
+        theme.colorScheme.outline,
+        _testing ? '正在测试…' : '未测试',
+      ),
+      true => (
+        Icons.check_circle,
+        theme.colorScheme.primary,
+        _testMsg ?? '连接正常',
+      ),
+      false => (
+        Icons.error_outline,
+        theme.colorScheme.error,
+        _testMsg ?? '连接失败',
+      ),
+    };
+    return Row(
+      children: [
+        Icon(icon, size: 14, color: color),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12, color: color),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _onTestServer() async {
+    final input = _serverController.text.trim();
+    if (input.isEmpty) {
+      SmartDialog.showToast('请先填写服务器地址');
+      return;
+    }
+    setState(() {
+      _testing = true;
+      _testOk = null;
+      _testMsg = null;
+    });
+    final (ok, msg) = await SponsorBlock.testServer(input);
+    if (!mounted) return;
+    setState(() {
+      _testing = false;
+      _testOk = ok;
+      _testMsg = msg;
+    });
+  }
+
+  /// 保存并立即生效
+  void _applyServer(String input) {
+    final server = SponsorBlock.normalizeServer(input);
+    if (!SponsorBlock.isValidServer(server)) {
+      SmartDialog.showToast('地址格式不正确');
+      return;
+    }
+    _serverController.text = server;
+    setting.put(SettingBoxKey.blockServer, server);
+    AccountManager.blockServer = server;
+    setState(() {
+      _testOk = null;
+      _testMsg = null;
+      _serverStatus.value = null;
+      _userInfo.value = LoadingState.loading();
+    });
+    _checkServerStatus();
+    _getUserInfo();
+    SmartDialog.showToast('已保存');
+  }
 
   Widget _serverStatusItem(ThemeData theme, TextStyle titleStyle) => Obx(
     () {
@@ -486,6 +608,10 @@ class _SponsorBlockPageState extends State<SponsorBlockPage> {
         slivers: [
           dividerL,
           SliverToBoxAdapter(child: _serverStatusItem(theme, titleStyle)),
+          sliverDivider,
+          SliverToBoxAdapter(
+            child: _serverConfigItem(theme, titleStyle, subTitleStyle),
+          ),
           dividerL,
           SliverToBoxAdapter(
             child: _blockLimitItem(theme, titleStyle, subTitleStyle),
@@ -508,10 +634,6 @@ class _SponsorBlockPageState extends State<SponsorBlockPage> {
           dividerL,
           SliverToBoxAdapter(
             child: _userIdItem(theme, titleStyle, subTitleStyle),
-          ),
-          sliverDivider,
-          SliverToBoxAdapter(
-            child: _blockServerItem(theme, titleStyle, subTitleStyle),
           ),
           dividerL,
           SliverToBoxAdapter(child: _aboutItem(titleStyle, subTitleStyle)),
